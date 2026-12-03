@@ -91,7 +91,7 @@ The inverse of `+=` references the shorthand of `-=`
 
 ### I/O
 
-The interpreter takes the program as an argument, and then any number of parsable integers. The input arguments are then pushed in reverse order into the `in` stack, so the first argument is the head.
+The interpreter takes the program as an argument, and then any number of parsable integers. The input arguments are then pushed in order into the `in` stack, so the last argument is the head.
 
 At the end of execution, the interpreter outputs the values in the `out` stack, printing the head last.
 
