@@ -1,0 +1,7 @@
+v1 pop in;
+v0 pop in;
+
+v0 += v1;
+
+v0 push out;
+v1 push out

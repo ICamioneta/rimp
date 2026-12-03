@@ -1,0 +1,26 @@
+n pop in;
+
+if n < 256 then
+    // build the stack pw = [128, 64, ..., 1] (128 on top), leaving p = 256
+    p += 1;
+    from i = 0 loop t += 2*p; p push pw; p <=> t; i += 1 until i = 8;
+
+    // pop each power p from largest to smallest and output one bit per power
+    from i = 8 do
+        t pop pw;
+        p -= 2*t;
+        p <=> t;
+        if n >= p then n -= p; bit += 1 fi bit = 1;
+        bit push out;
+        i -= 1
+    until i = 0;
+    p -= 1
+fi n < 256;
+
+if n != 0 then
+    n push out;
+    m pop out
+else
+    m pop out
+fi m >= 256;
+m push out

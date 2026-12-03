@@ -1,0 +1,25 @@
+m pop in;
+if m >= 256 then 
+    m push in;
+    n pop in
+else
+    m push in
+fi n != 0;
+
+if n < 256 then
+    p += 1;
+    from i = 0 do 
+        i += 1;
+        bit pop in;
+        if bit = 1 then bit -= 1; n += p fi n >= p;
+        p <=> t;
+        p += 2*t;
+        t push pw
+    until i = 8;
+
+    from i=8 loop i -= 1; p <=> t; p pop pw; t -= 2 * p until i = 0;
+    p -= 1
+fi n < 256;
+
+n push out
+    

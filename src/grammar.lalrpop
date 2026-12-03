@@ -1,0 +1,220 @@
+// LR(1) grammar for RIMP. Compiled to Rust by build.rs (LALRPOP).
+//
+// Shorthands from readme.md are desugared in the actions, using the helpers
+// in parser.rs, so the AST only ever holds the core language.
+
+use crate::ast::*;
+use crate::types::*;
+use crate::tokens::{Token, LexError};
+use crate::parser::*;
+
+// Built as canonical LR(1) (build.rs sets LALRPOP_LANE_TABLE=disabled).
+// LALRPOP's default (lane table) merges the state after `X ^= Y` with the
+// one after `X ^= not Y`. Both have the same items
+// {AAtom -> name., BAtom -> name.}, but they reduce differently on `;`:
+// the first must reduce to AAtom, the second to BAtom. Merged, that is a
+// reduce/reduce conflict, so the grammar is LR(1) but not LALR(1).
+grammar;
+
+// Terminals come from the logos lexer (tokens.rs).
+extern {
+    type Location = usize;
+    type Error = (usize, LexError);
+
+    enum Token {
+        "+="    => Token::AddAss,
+        "^="    => Token::XorAss,
+        "-="    => Token::MinAss,
+        "+"     => Token::Plus,
+        "-"     => Token::Minus,
+        "*"     => Token::Mult,
+        "^"     => Token::Xor,
+        "true"  => Token::True,
+        "false" => Token::False,
+        "="     => Token::Equals,
+        "<="    => Token::LessEq,
+        "not"   => Token::Not,
+        "and"   => Token::And,
+        "or"    => Token::Or,
+        "skip"  => Token::Skip,
+        ";"     => Token::Seq,
+        "if"    => Token::If,
+        "then"  => Token::Then,
+        "else"  => Token::Else,
+        "fi"    => Token::Fi,
+        "from"  => Token::From,
+        "do"    => Token::Do,
+        "loop"  => Token::Loop,
+        "until" => Token::Until,
+        "push"  => Token::Push,
+        "pop"   => Token::Pop,
+        "<=>"   => Token::Swap,
+        "!="    => Token::NotEq,
+        "<"     => Token::Less,
+        ">="    => Token::MoreEq,
+        ">"     => Token::More,
+        "xor"   => Token::BoolXor,
+        "("     => Token::LParen,
+        ")"     => Token::RParen,
+        num     => Token::Num(<i64>),
+        name    => Token::Name(<String>),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Commands
+//   c ::= skip | Y += r | Y ^= r | c; c | if b then c else c fi b
+//       | from b do c loop c until b | X push S | X pop S
+// ---------------------------------------------------------------------------
+
+pub Program: Com = Seq;
+
+// `c; c` — left-recursive, so `c1; c2; c3` is Seq(Seq(c1, c2), c3).
+Seq: Com = {
+    <c0:Seq> ";" <c1:Command> => seq(c0, c1),
+    Command,
+};
+
+Command: Com = {
+    "skip" => Com::Skip,
+
+    "if" <b0:BExp> "then" <c0:Seq> "else" <c1:Seq> "fi" <b1:BExp>
+        => Com::If(b0, Box::new(c0), Box::new(c1), b1),
+    // if b then c fi b' := if b then c else skip fi b'
+    "if" <b0:BExp> "then" <c0:Seq> "fi" <b1:BExp>
+        => Com::If(b0, Box::new(c0), Box::new(Com::Skip), b1),
+
+    "from" <b0:BExp> "do" <c0:Seq> "loop" <c1:Seq> "until" <b1:BExp>
+        => Com::Loop(b0, Box::new(c0), Box::new(c1), b1),
+    // from b do c until b' := from b do c loop skip until b'
+    "from" <b0:BExp> "do" <c0:Seq> "until" <b1:BExp>
+        => Com::Loop(b0, Box::new(c0), Box::new(Com::Skip), b1),
+    // from b loop c until b' := from b do skip loop c until b'
+    "from" <b0:BExp> "loop" <c1:Seq> "until" <b1:BExp>
+        => Com::Loop(b0, Box::new(Com::Skip), Box::new(c1), b1),
+
+    <x:Loc> "+=" <r:RValue> => Com::AddAss(x, r),
+    <x:Loc> "^=" <r:RValue> => Com::XorAss(x, r),
+    <x:Loc> "-=" <r:RValue> => sub_ass(x, r),
+    <x:Loc> "<=>" <y:Loc>   => swap(x, y),
+
+    <x:Loc> "push" <s:Stack> => Com::Push(x, s),
+    <x:Loc> "pop"  <s:Stack> => Com::Pop(x, s),
+};
+
+Loc: Loc = name => Loc(<>);
+Stack: StackLoc = name => StackLoc(<>);
+
+// ---------------------------------------------------------------------------
+// Right values
+//   r ::= n | X | a | b
+// An RVal is an AExp or a BExp, decided by which one it parses as. LR(1)
+// shifts the shared prefix and only reduces once the deciding token is seen.
+// A bare name here is an AExp (the "X where b is expected" rule does not
+// apply), which is why the B side uses BExpNN ("not a bare name").
+// ---------------------------------------------------------------------------
+
+RValue: RVal = {
+    AExp   => RVal::A(<>),
+    BExpNN => RVal::B(<>),
+};
+
+// ---------------------------------------------------------------------------
+// Arithmetic expressions
+//   a ::= n | X | a + a | a - a | a * a | a ^ a
+// Precedence (tightest first): unary -, ^, *, -, +. All left-associative.
+// ---------------------------------------------------------------------------
+
+AExp: AExp = {
+    <a0:AExp> "+" <a1:ASub> => bin(a0, AOp::Add, a1),
+    ASub,
+};
+
+ASub: AExp = {
+    <a0:ASub> "-" <a1:AMul> => bin(a0, AOp::Sub, a1),
+    AMul,
+};
+
+AMul: AExp = {
+    <a0:AMul> "*" <a1:AXor> => bin(a0, AOp::Mul, a1),
+    AXor,
+};
+
+AXor: AExp = {
+    <a0:AXor> "^" <a1:ANeg> => bin(a0, AOp::Xor, a1),
+    ANeg,
+};
+
+// -a := 0 - a
+ANeg: AExp = {
+    "-" <a:ANeg> => neg(a),
+    AAtom,
+};
+
+AAtom: AExp = {
+    num  => AExp::Val(Num(<>)),
+    name => AExp::Var(Loc(<>)),
+    "(" <AExp> ")",
+};
+
+// ---------------------------------------------------------------------------
+// Boolean expressions
+//   b ::= true | false | a = a | a <= a | not b | b and b | b or b
+// Precedence (tightest first): comparison, not, and, or/xor.
+// ---------------------------------------------------------------------------
+
+BExp: BExp = {
+    <b0:BExp> "or"  <b1:BAnd> => or(b0, b1),
+    <b0:BExp> "xor" <b1:BAnd> => xor(b0, b1),
+    BAnd,
+};
+
+BAnd: BExp = {
+    <b0:BAnd> "and" <b1:BNot> => and(b0, b1),
+    BNot,
+};
+
+BNot: BExp = {
+    "not" <b:BNot> => not(b),
+    BAtom,
+};
+
+BAtom: BExp = {
+    BAtomNN,
+    // X where b is expected := X = 1
+    name => bare_name(Loc(<>)),
+};
+
+// Boolean atoms that are not a bare name.
+BAtomNN: BExp = {
+    "true"  => BExp::True,
+    "false" => BExp::False,
+    "(" <BExpNN> ")",
+    <a0:AExp> "="  <a1:AExp> => BExp::Eq(a0, a1),
+    <a0:AExp> "<=" <a1:AExp> => BExp::Leq(a0, a1),
+    <a0:AExp> "!=" <a1:AExp> => not_eq(a0, a1),
+    <a0:AExp> "<"  <a1:AExp> => less(a0, a1),
+    <a0:AExp> ">=" <a1:AExp> => more_eq(a0, a1),
+    <a0:AExp> ">"  <a1:AExp> => more(a0, a1),
+};
+
+// The same chain as BExp, but the expression as a whole may not be a bare
+// name. Operands still use the full BExp/BAnd/BNot, so `X and Y` is accepted.
+// Used for RVal and inside parentheses: `(X)` is always an AExp, because
+// telling `(X) and Y` from `(X) = 1` would need more than one token of
+// look-ahead.
+BExpNN: BExp = {
+    <b0:BExp> "or"  <b1:BAnd> => or(b0, b1),
+    <b0:BExp> "xor" <b1:BAnd> => xor(b0, b1),
+    BAndNN,
+};
+
+BAndNN: BExp = {
+    <b0:BAnd> "and" <b1:BNot> => and(b0, b1),
+    BNotNN,
+};
+
+BNotNN: BExp = {
+    "not" <b:BNot> => not(b),
+    BAtomNN,
+};

@@ -1,0 +1,20 @@
+n pop in;
+
+// integer division by 2: n = 2*q + r, with r in {0, 1}
+// q = quotient, r = remainder
+
+if 0 <= n then
+    from q = 0
+        loop q += 1
+    until n <= 2*q + 1
+else
+    from q = 0
+        loop q -= 1
+    until 2*q <= n
+fi 0 <= n;
+
+r += n - 2*q; // remainder
+n ^= 2*q + r; //zeroing n; also computes it on inverse
+
+q push out;
+r push out

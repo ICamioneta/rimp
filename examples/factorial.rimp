@@ -1,0 +1,27 @@
+n pop in;
+
+old += 1;
+
+from i = 0 loop 
+    i += 1;
+    new += old * i;
+    old push oldstack;
+    old += new; // new product
+    new ^= old // zeroing
+until i = n;
+
+r += old;
+
+// cleanup
+from i = n loop
+    new ^= old;
+    old -= new;
+    old pop oldstack;
+    new -= old * i;
+    i -= 1
+until i = 0;
+
+old -= 1;
+
+n push out;
+r push out
